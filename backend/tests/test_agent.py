@@ -10,8 +10,9 @@ from sqlalchemy import select
 from app.agent import llm as llm_module
 from app.agent.llm import Pacer, RealLLM, cost_of
 from app.agent.runner import RunRefused, start_run
-from app.agent.tools import tool_definitions
+from app.agent.tools import run_lookup, tool_definitions
 from app.config import settings
+from app.database import agent_engine
 from app.models import AgentRun, AgentStep
 from datagen.scenarios import ERROR_MIX
 from tests.helpers import ScriptedLLM, add_broken_order, investigate
@@ -94,6 +95,37 @@ def test_cost_is_rounded_up(monkeypatch):
     monkeypatch.setattr(settings, "llm_output_price", 2_500_000)
     assert cost_of(1_000, 100) == 550
     assert cost_of(1, 0) == 1
+
+
+@pytest.mark.parametrize(
+    ("planted_type", "difficulty", "is_soon"),
+    [("duplicate_payment", "clear", True), ("duplicate_payment", "ambiguous", False)],
+)
+def test_code_works_out_the_time_gap(session, planted_type, difficulty, is_soon):
+    case = add_broken_order(session, planted_type, difficulty)
+    with agent_engine.connect() as connection:
+        result = run_lookup(
+            connection, "get_gateway_transactions", case.order_ref, [case.order_ref]
+        )
+    assert (result["minutes_between_payments"] <= 10) == is_soon
+
+
+@pytest.mark.parametrize(
+    ("difficulty", "same_amount"), [("tricky", False), ("ambiguous", True)]
+)
+def test_code_compares_the_amounts(session, difficulty, same_amount):
+    case = add_broken_order(session, "missing_order", difficulty)
+    with agent_engine.connect() as connection:
+        payments = run_lookup(
+            connection, "get_gateway_transactions", case.order_ref, [case.order_ref]
+        )
+        customer = payments["records"][0]["customer_id"]
+        orders = run_lookup(connection, "find_customer_orders", customer, [customer])
+    found = [
+        order["same_amount_as_payment_without_order"] for order in orders["records"]
+    ]
+    assert payments["minutes_between_payments"] is None
+    assert found == [same_amount]
 
 
 def test_requests_are_spread_out(monkeypatch):

@@ -4,11 +4,19 @@ Examples:
     python -m evaluation.run --split dev
     python -m evaluation.run --split dev --method agent --limit 5
     python -m evaluation.run --split test --confirm-final
+
+If a run is interrupted, use the same command again. It continues where it
+stopped, unless the agent's code or the model has changed since then.
 """
 
 import argparse
+import hashlib
+import json
 import sys
+import tempfile
 import time
+from dataclasses import asdict
+from pathlib import Path
 
 from openai import OpenAIError
 from sqlalchemy import Engine
@@ -66,17 +74,49 @@ def run_case(
     return Prediction(order_ref, cause, action, cost, round(seconds * 1000))
 
 
+def progress_path(split: str, method: str, llm: LLM) -> Path:
+    """Name the progress file after the exact code and model that created it.
+
+    If either one changes, the name changes too, so old answers are never mixed
+    with new ones.
+    """
+    backend = Path(__file__).parent.parent
+    version = hashlib.sha256(llm.name.encode())
+    for file in sorted((backend / "app" / "agent").glob("*.py")):
+        version.update(file.read_bytes())
+    version.update((backend / "evaluation" / "single_prompt.py").read_bytes())
+    name = f"paytrace-{split}-{method}-{version.hexdigest()[:12]}.json"
+    return Path(tempfile.gettempdir()) / name
+
+
+def load_progress(progress: Path | None, order_refs: list[str]) -> list[Prediction]:
+    if progress is None or not progress.exists():
+        return []
+    saved = [Prediction(**item) for item in json.loads(progress.read_text())]
+    return [item for item in saved if item.order_ref in order_refs]
+
+
 def run_model(
-    engine: Engine, order_refs: list[str], method: str, llm: LLM, budget: int
+    engine: Engine,
+    order_refs: list[str],
+    method: str,
+    llm: LLM,
+    budget: int,
+    progress: Path | None = None,
 ) -> list[Prediction]:
     with engine.connect() as connection:
         payments = {
             row.order_ref: row.gateway_ref for row in find_mismatches(connection)
         }
     graph = build_graph(llm)
-    predictions: list[Prediction] = []
+    predictions = load_progress(progress, order_refs)
+    finished = {item.order_ref for item in predictions}
+    if finished:
+        print(f"{method}: continuing after {len(finished)} finished cases")
 
     for number, ref in enumerate(order_refs, start=1):
+        if ref in finished:
+            continue
         if sum(item.cost_micro_usd for item in predictions) >= budget:
             raise BudgetReached
         for attempt in range(1, ATTEMPTS_PER_CASE + 1):
@@ -89,6 +129,8 @@ def run_model(
                 if attempt == ATTEMPTS_PER_CASE:
                     raise
                 time.sleep(PAUSE_AFTER_ERROR)
+        if progress:
+            progress.write_text(json.dumps([asdict(item) for item in predictions]))
         print(f"\r{method}: {number}/{len(order_refs)}", end="", flush=True)
     print()
     return predictions
@@ -124,17 +166,30 @@ def main() -> None:
             model, predictions = "none", run_rules(engine, order_refs)
         else:
             model = llm.name
+            progress = progress_path(options.split, method, llm)
             try:
-                predictions = run_model(engine, order_refs, method, llm, budget)
+                predictions = run_model(
+                    engine,
+                    order_refs,
+                    method,
+                    llm,
+                    budget,
+                    None if options.limit else progress,
+                )
             except BudgetReached:
-                sys.exit("\nStopped: EVALUATION_MAX_COST was reached. Nothing saved.")
+                sys.exit("\nStopped: EVALUATION_MAX_COST was reached.")
             except OpenAIError as error:
-                sys.exit(f"\nStopped: the AI provider refused. Nothing saved. {error}")
+                sys.exit(
+                    f"\nStopped: the AI provider refused. {error}\n"
+                    "Finished cases are kept. Run the same command again later."
+                )
         cost = sum(item.cost_micro_usd for item in predictions)
         budget -= cost
         correct = score_and_save(
             engine, method, options.split, model, predictions, save=not options.limit
         )
+        if method != "rules" and not options.limit:
+            progress.unlink(missing_ok=True)  # the database has the results now
         time_ms = sum(item.duration_ms for item in predictions)
         rows.append((method, correct, len(predictions), cost, time_ms))
 

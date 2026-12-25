@@ -74,3 +74,35 @@ def test_a_busy_provider_is_tried_again(owner_session, monkeypatch, capsys):
     run_evaluation(monkeypatch, "--split", "dev", "--method", "agent", "--limit", "2")
     assert len(calls) == 3
     assert "2/2" in capsys.readouterr().out
+
+
+def test_an_interrupted_run_continues(owner_session, monkeypatch, capsys, tmp_path):
+    generate(owner_session)
+    monkeypatch.setattr(run.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    real_run_case, calls = run.run_case, []
+
+    def fail_after_ten(*args):
+        if len(calls) == 10:
+            raise OpenAIError("daily limit reached")
+        calls.append(args)
+        return real_run_case(*args)
+
+    command = ("--split", "dev", "--method", "agent")
+    monkeypatch.setattr(run, "run_case", fail_after_ten)
+    with pytest.raises(SystemExit, match="Finished cases are kept"):
+        run_evaluation(monkeypatch, *command)
+    assert owner_session.scalars(select(EvalRun)).all() == []
+
+    second_calls = []
+
+    def count(*args):
+        second_calls.append(args)
+        return real_run_case(*args)
+
+    monkeypatch.setattr(run, "run_case", count)
+    run_evaluation(monkeypatch, *command)
+    assert "continuing after 10" in capsys.readouterr().out
+    assert len(second_calls) == 50
+    assert owner_session.scalars(select(EvalRun)).one().case_count == 60
+    assert list(tmp_path.iterdir()) == []

@@ -6,7 +6,7 @@ They run with the paytrace_agent login, so PostgreSQL itself refuses any write.
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, exists, select
 
 from app.agent.output import Finding
 from app.models import BankSettlement, GatewayTransaction, Order
@@ -99,12 +99,48 @@ def run_lookup(
     _, model, column = LOOKUPS[name]
     rows = connection.execute(
         select(model.__table__).where(column == record_id).limit(MAX_ROWS)
-    )
-    return {
+    ).all()
+    result = {
         "tool": name,
         "id": record_id,
         "records": [clean_record(row) for row in rows],
     }
+    # Models are weak at arithmetic, so the code does the comparing for them.
+    if name == "get_gateway_transactions":
+        result["minutes_between_payments"] = minutes_between_payments(rows)
+    if name == "find_customer_orders":
+        amounts = unmatched_amounts(connection, record_id)
+        for record in result["records"]:
+            record["same_amount_as_payment_without_order"] = (
+                record["amount_paise"] in amounts
+            )
+    return result
+
+
+def minutes_between_payments(rows: Any) -> int | None:
+    """The gap between the last two successful payments, if there are two."""
+    times = sorted(
+        row.created_at
+        for row in rows
+        if row.kind == "payment" and row.status == "captured"
+    )
+    if len(times) < 2:
+        return None
+    return round((times[-1] - times[-2]).total_seconds() / 60)
+
+
+def unmatched_amounts(connection: Connection, customer_id: str) -> set[int]:
+    """Amounts this customer paid for orders that the shop does not have."""
+    return set(
+        connection.scalars(
+            select(GatewayTransaction.amount_paise).where(
+                GatewayTransaction.customer_id == customer_id,
+                GatewayTransaction.kind == "payment",
+                GatewayTransaction.status == "captured",
+                ~exists().where(Order.id == GatewayTransaction.order_ref),
+            )
+        )
+    )
 
 
 def collect_ids(result: dict[str, Any]) -> list[str]:
