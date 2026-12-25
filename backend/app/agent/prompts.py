@@ -25,6 +25,9 @@ Causes, and the only action allowed for each:
 
 Rules:
 - Choose unknown rather than guess. A wrong refund is worse than asking a person.
+- Two payments are a duplicate_payment only if they are at most 10 minutes apart,
+  or the customer's note says they paid or were charged twice. Otherwise the
+  second payment may have been intended, so the cause is unknown.
 - If the extra money may have been intended, such as a tip or a second purchase,
   the cause is unknown.
 - If an unpaid order by the same customer could belong to the payment, the cause
@@ -37,6 +40,8 @@ Rules:
 
 AGENT_INSTRUCTIONS = """
 Look up the records you need with the tools, then call submit_finding.
+If the shop has no such order, always call find_customer_orders before you
+answer. The payment may belong to another unpaid order by the same customer.
 You can call several tools at once. The number of turns is limited.
 """
 
