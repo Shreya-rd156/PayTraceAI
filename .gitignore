@@ -1,0 +1,18 @@
+# Secrets
+.env
+.env.production
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Computer files
+.DS_Store

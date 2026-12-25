@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+/* The PayTrace palette: Emerald and Gold on warm ivory.
+   Every color in the app comes from this list. */
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+
+  --color-page: #faf6ec;
+  --color-card: #fffefa;
+  --color-line: #e6dcc4;
+  --color-ink: #13241d;
+  --color-muted: #625f50;
+
+  --color-brand: #0f3d2e;
+  --color-link: #0f5a40;
+  --color-sidebar: #cfe3d8;
+  --color-tint: #e1eee6;
+
+  --color-gold: #c19a45;
+  --color-gold-light: #d6b25e;
+  --color-gold-deep: #b0883a;
+
+  --color-problem: #8c1c36;
+  --color-problem-soft: #f8e2e6;
+  --color-waiting: #f8e394;
+  --color-waiting-ink: #4f3d00;
+  --color-done: #1d6b47;
+  --color-done-soft: #ddf0e4;
+}
+
+@layer base {
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--color-card);
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    padding: 20px;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--color-brand);
+    border-radius: 7px;
+    background: var(--color-brand);
+    color: white;
+    font-weight: 600;
+  }
+
+  .button:hover:not(:disabled) {
+    background: var(--color-link);
+  }
+
+  .button:disabled {
+    opacity: 0.6;
+  }
+
+  .button-reject {
+    border-color: var(--color-problem);
+    background: transparent;
+    color: var(--color-problem);
+  }
+
+  .button-reject:hover:not(:disabled) {
+    background: var(--color-problem-soft);
+  }
+
+  .field {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--color-line);
+    border-radius: 7px;
+    background: var(--color-card);
+    font-size: 16px;
+  }
+}
