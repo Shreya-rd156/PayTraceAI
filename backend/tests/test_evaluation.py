@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from openai import OpenAIError
 from sqlalchemy import select
 
 from app.models import EvalAnswer, EvalRun
@@ -56,3 +57,20 @@ def test_agent_code_never_mentions_the_answers():
         source = file.read_text(encoding="utf-8")
         for secret in ("EvalAnswer", "eval.", "planted_type", "evaluation."):
             assert secret not in source, f"{file.name} mentions {secret}"
+
+
+def test_a_busy_provider_is_tried_again(owner_session, monkeypatch, capsys):
+    generate(owner_session)
+    real_run_case, calls = run.run_case, []
+
+    def fail_once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise OpenAIError("busy")
+        return real_run_case(*args)
+
+    monkeypatch.setattr(run, "run_case", fail_once)
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    run_evaluation(monkeypatch, "--split", "dev", "--method", "agent", "--limit", "2")
+    assert len(calls) == 3
+    assert "2/2" in capsys.readouterr().out

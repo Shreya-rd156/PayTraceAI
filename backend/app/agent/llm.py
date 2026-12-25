@@ -4,6 +4,8 @@ RealLLM works with any provider that offers an OpenAI-compatible API.
 MockLLM, in mock_llm.py, is free and always gives the same answers.
 """
 
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -39,6 +41,31 @@ def cost_of(input_tokens: int, output_tokens: int) -> int:
     return -(-total // 1_000_000)
 
 
+class Pacer:
+    """Spreads requests out, so we stay under the provider's limit per minute."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.next_start = 0.0
+        self.total_waited = 0.0
+
+    def wait(self) -> None:
+        if settings.llm_requests_per_minute == 0:
+            return
+        gap = 60 / settings.llm_requests_per_minute
+        # Reserve a time slot first, then sleep without blocking other threads.
+        with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next_start)
+            self.next_start = start + gap
+            self.total_waited += start - now
+        time.sleep(start - now)
+
+
+# Shared by every investigation in this program.
+pacer = Pacer()
+
+
 class RealLLM:
     def __init__(self) -> None:
         self.name = settings.llm_model
@@ -67,6 +94,7 @@ class RealLLM:
             "tool_choice": choice,
             "max_completion_tokens": 4_000,
         }
+        pacer.wait()
         response = self.client.chat.completions.create(**request)
         answer = response.choices[0].message.model_dump(exclude_none=True)
 

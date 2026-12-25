@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # Limits. Costs are micro-dollars.
     llm_timeout_seconds: int = 30
     llm_max_retries: int = 2
+    # Free plans limit this. 0 means no limit.
+    llm_requests_per_minute: int = 10
     run_max_llm_calls: int = 6
     run_max_seconds: int = 120
     run_max_cost: int = 50_000

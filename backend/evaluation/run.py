@@ -10,11 +10,12 @@ import argparse
 import sys
 import time
 
+from openai import OpenAIError
 from sqlalchemy import Engine
 
 from app.actions import ACTION_FOR_CAUSE
 from app.agent.graph import build_graph, first_state
-from app.agent.llm import LLM, get_llm
+from app.agent.llm import LLM, get_llm, pacer
 from app.config import settings
 from app.matching.engine import find_mismatches
 from evaluation import single_prompt
@@ -26,6 +27,8 @@ from evaluation.scoring import (
 )
 
 METHODS = ("rules", "single_prompt", "agent")
+ATTEMPTS_PER_CASE = 3
+PAUSE_AFTER_ERROR = 60  # seconds
 
 
 class BudgetReached(Exception):
@@ -47,6 +50,22 @@ def run_rules(engine: Engine, order_refs: list[str]) -> list[Prediction]:
     ]
 
 
+def run_case(
+    graph, llm: LLM, method: str, order_ref: str, gateway_ref: str | None
+) -> Prediction:
+    started, waited = time.monotonic(), pacer.total_waited
+    if method == "agent":
+        final = graph.invoke(first_state(order_ref, gateway_ref))
+        cause, action = final["finding"]["cause"], final["finding"]["action"]
+        cost = final["cost_micro_usd"]
+    else:
+        finding, cost = single_prompt.investigate(llm, order_ref)
+        cause, action = finding.cause, finding.action
+    # Do not count our own pauses as the model's time.
+    seconds = time.monotonic() - started - (pacer.total_waited - waited)
+    return Prediction(order_ref, cause, action, cost, round(seconds * 1000))
+
+
 def run_model(
     engine: Engine, order_refs: list[str], method: str, llm: LLM, budget: int
 ) -> list[Prediction]:
@@ -60,16 +79,16 @@ def run_model(
     for number, ref in enumerate(order_refs, start=1):
         if sum(item.cost_micro_usd for item in predictions) >= budget:
             raise BudgetReached
-        started = time.monotonic()
-        if method == "agent":
-            final = graph.invoke(first_state(ref, payments.get(ref)))
-            cause, action = final["finding"]["cause"], final["finding"]["action"]
-            cost = final["cost_micro_usd"]
-        else:
-            finding, cost = single_prompt.investigate(llm, ref)
-            cause, action = finding.cause, finding.action
-        duration = round((time.monotonic() - started) * 1000)
-        predictions.append(Prediction(ref, cause, action, cost, duration))
+        for attempt in range(1, ATTEMPTS_PER_CASE + 1):
+            try:
+                predictions.append(run_case(graph, llm, method, ref, payments.get(ref)))
+                break
+            except OpenAIError as error:
+                # The provider is busy or a limit was reached. Wait, then retry.
+                print(f"\n{method}: {type(error).__name__} on case {number}")
+                if attempt == ATTEMPTS_PER_CASE:
+                    raise
+                time.sleep(PAUSE_AFTER_ERROR)
         print(f"\r{method}: {number}/{len(order_refs)}", end="", flush=True)
     print()
     return predictions
@@ -109,6 +128,8 @@ def main() -> None:
                 predictions = run_model(engine, order_refs, method, llm, budget)
             except BudgetReached:
                 sys.exit("\nStopped: EVALUATION_MAX_COST was reached. Nothing saved.")
+            except OpenAIError as error:
+                sys.exit(f"\nStopped: the AI provider refused. Nothing saved. {error}")
         cost = sum(item.cost_micro_usd for item in predictions)
         budget -= cost
         correct = score_and_save(

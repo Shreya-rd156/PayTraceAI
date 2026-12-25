@@ -7,7 +7,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from sqlalchemy import select
 
-from app.agent.llm import RealLLM, cost_of
+from app.agent import llm as llm_module
+from app.agent.llm import Pacer, RealLLM, cost_of
 from app.agent.runner import RunRefused, start_run
 from app.agent.tools import tool_definitions
 from app.config import settings
@@ -93,6 +94,18 @@ def test_cost_is_rounded_up(monkeypatch):
     monkeypatch.setattr(settings, "llm_output_price", 2_500_000)
     assert cost_of(1_000, 100) == 550
     assert cost_of(1, 0) == 1
+
+
+def test_requests_are_spread_out(monkeypatch):
+    pauses = []
+    monkeypatch.setattr(settings, "llm_requests_per_minute", 10)
+    monkeypatch.setattr(llm_module.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(llm_module.time, "sleep", pauses.append)
+    pacer = Pacer()
+    for _ in range(3):
+        pacer.wait()
+    assert pauses == [0, 6, 12]
+    assert pacer.total_waited == 18
 
 
 def test_real_client_speaks_the_openai_format(monkeypatch):
