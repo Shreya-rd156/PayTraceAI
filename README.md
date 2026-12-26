@@ -10,7 +10,11 @@ or rejects it.
 
 All data is synthetic and all refunds are simulated.
 
-**Live demo:** not deployed yet
+**Live demo:** https://paytrace-lovat.vercel.app
+
+The free backend sleeps when nobody uses it, so the first visit can take about a
+minute. Press **Try a broken payment** to watch the agent work. Approving needs a
+reviewer login.
 
 ## Architecture
 
@@ -94,6 +98,16 @@ docker compose exec backend python -m scripts.create_reviewer
 ```
 
 Open http://localhost:3000.
+
+## Deployment
+
+| Part | Host | Notes |
+| --- | --- | --- |
+| Website | Vercel | Root directory `frontend`, with `BACKEND_URL` set |
+| Backend | Render | Docker, root directory `backend`, health check `/api/health` |
+| Database | Neon | Filled by `deploy/copy_to_neon.sh` |
+
+The deployed backend never receives the database owner's password.
 
 ## Tests
 
