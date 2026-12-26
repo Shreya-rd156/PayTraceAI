@@ -108,6 +108,15 @@ def test_audit_log_names_the_reviewer(reviewer_client, session):
     ]
 
 
+def test_case_page_hides_the_reviewer_email(reviewer_client, session):
+    case = add_broken_order(session, "duplicate_payment", "clear")
+    approve(reviewer_client, session, case)
+    response = reviewer_client.get(f"/api/cases/{case.id}")
+    assert REVIEWER_EMAIL not in response.text
+    actors = [row["actor"] for row in response.json()["audit"]]
+    assert actors == ["rules", "reviewer", "system"]
+
+
 def test_too_many_wrong_passwords_are_blocked(client):
     wrong = {"email": REVIEWER_EMAIL, "password": "wrong"}
     codes = [client.post("/api/auth/login", json=wrong).status_code for _ in range(6)]

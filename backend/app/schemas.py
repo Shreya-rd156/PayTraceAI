@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class FromDatabase(BaseModel):
@@ -114,6 +114,12 @@ class AuditOut(FromDatabase):
     actor: str
     event: str
     created_at: datetime
+
+    @field_validator("actor")
+    @classmethod
+    def hide_email(cls, actor: str) -> str:
+        """Anyone can read a case, so never show a reviewer's email address."""
+        return "reviewer" if "@" in actor else actor
 
 
 class CaseDetail(BaseModel):
