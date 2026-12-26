@@ -48,11 +48,24 @@ flowchart TD
 
 ## Measured results
 
-| Method | Accuracy on 40 final cases | Cost per case | Time per case |
+| Method | Correct on 40 final cases | Cost per case | Time per case |
 | --- | --- | --- | --- |
-| SQL rules only | Not measured yet | Not measured yet | Not measured yet |
-| Single LLM prompt | Not measured yet | Not measured yet | Not measured yet |
-| Agent | Not measured yet | Not measured yet | Not measured yet |
+| SQL rules only | 31/40 (77.5%) | $0 | No model calls |
+| Single LLM prompt | 38/40 (95.0%) | $0.0008 | 1.7 s |
+| Agent | 38/40 (95.0%) | $0.0021 | 3.5 s |
+
+Measured on 25 and 26 December 2026 with `gemini-3.5-flash-lite`. The runs used
+the free tier, so the costs are worked out from the paid prices. Times leave out
+the pauses that keep us under the free tier's limit.
+
+**What this shows:** the model beat the rules, but the agent did not beat a
+single prompt. It got the same number right, cost about 2.7 times as much and
+took about twice as long. On cases this small, one prompt with the right records
+is enough.
+
+The prompts and lookups were improved using 60 separate practice cases, where
+both model methods ended at 60/60. The 40 final cases were scored once, after
+all changes were finished.
 
 An answer is correct only if the cause and the action are both right.
 
